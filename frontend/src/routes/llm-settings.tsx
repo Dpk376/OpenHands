@@ -164,6 +164,13 @@ export function LlmSettingsScreen({
 
   const isSaasMode = config?.app_mode === "saas";
 
+  // OHE installs can disable BYOK via OH_ALLOW_USER_LLM_CONFIGURATION; absent
+  // (SaaS / existing installs) means allowed. This hides the *editing* UI for
+  // custom model / base URL / API key only — saved BYOK settings keep working
+  // at runtime, and the managed model dropdown stays fully functional.
+  const allowUserLlmConfiguration =
+    config?.feature_flags?.allow_user_llm_configuration !== false;
+
   React.useEffect(() => {
     if (settings?.llm_model) {
       const { provider } = extractModelAndProvider(settings.llm_model);
@@ -195,6 +202,12 @@ export function LlmSettingsScreen({
       currentSettings: Settings,
       filteredSchema: SettingsSchema,
     ): SettingsView => {
+      // Without BYOK there is nothing for the advanced/all tiers to reveal in
+      // the custom header, so always land on the managed model dropdown.
+      if (!allowUserLlmConfiguration) {
+        return "basic";
+      }
+
       // A hint set by the Profiles mirror-strip beats every other rule —
       // the user explicitly asked for this tier when leaving profiles.
       if (initialViewHint) {
@@ -227,7 +240,7 @@ export function LlmSettingsScreen({
 
       return hasCustomBaseUrl ? "all" : "basic";
     },
-    [initialViewHint, isSaasMode, scope],
+    [allowUserLlmConfiguration, initialViewHint, isSaasMode, scope],
   );
 
   const buildHeader = React.useCallback(
@@ -247,9 +260,18 @@ export function LlmSettingsScreen({
           : derivedProvider;
       const shouldUseOpenHandsKey =
         isSaasMode && activeProvider === "openhands";
-      const showOpenHandsApiKeyHelp = modelValue.startsWith("openhands/");
+      // The OpenHands key help links to SaaS API keys/pricing — misleading on
+      // a managed install where admins own the keys.
+      const showOpenHandsApiKeyHelp =
+        modelValue.startsWith("openhands/") && allowUserLlmConfiguration;
 
       const renderApiKeyInput = (testId: string, helpTestId: string) => {
+        // Managed installs: the admin owns provider keys on the bundled
+        // proxy; users never enter one.
+        if (!allowUserLlmConfiguration) {
+          return null;
+        }
+
         if (shouldUseOpenHandsKey) {
           return null;
         }
@@ -312,7 +334,7 @@ export function LlmSettingsScreen({
             />
           ) : null}
 
-          {view === "basic" ? (
+          {view === "basic" || !allowUserLlmConfiguration ? (
             <div
               className="flex flex-col gap-6"
               data-testid="llm-settings-form-basic"
@@ -380,6 +402,7 @@ export function LlmSettingsScreen({
       );
     },
     [
+      allowUserLlmConfiguration,
       infoMessageKey,
       isSaasMode,
       defaultModel,
@@ -601,7 +624,10 @@ export function LlmSettingsScreen({
         extraDirty={canManageProfilesForScope}
         onSaveSuccess={handleSaveSuccess}
         getInitialView={getInitialView}
-        forceShowAdvancedView
+        // Without BYOK the advanced header has nothing extra to show, so only
+        // force the Advanced toggle when user LLM configuration is allowed.
+        // (Schema-driven advanced fields can still surface the toggle.)
+        forceShowAdvancedView={allowUserLlmConfiguration}
         allowAllView={!isSaasMode}
         testId="llm-settings-screen"
       />
